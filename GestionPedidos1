@@ -1,0 +1,171 @@
+import java.util.List;
+import java.io.BufferedWriter;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+
+public class GestorPedidos1 {
+
+    private Connection conexionBD;
+
+    public GestorPedidos() {
+        try {
+            this.conexionBD = DriverManager.getConnection(
+                "jdbc:mysql://localhost:3306/tienda",
+                "root",
+                "admin123"
+            );
+        } catch (SQLException e) {
+            System.out.println("Error al conectar con la base de datos: " + e.getMessage());
+        }
+    }
+
+    public void procesarPedido(String nombreCliente, String emailCliente,
+                               List<String> nombresProductos,
+                               List<Double> preciosProductos,
+                               List<Integer> cantidades,
+                               String tipoCliente) {
+
+        if (nombreCliente == null || nombreCliente.trim().isEmpty()) {
+            System.out.println("Error: nombre de cliente inválido");
+            return;
+        }
+
+        if (emailCliente == null || !emailCliente.contains("@")) {
+            System.out.println("Error: email inválido");
+            return;
+        }
+
+        if (nombresProductos == null || preciosProductos == null || cantidades == null) {
+            System.out.println("Error: las listas de productos no pueden ser nulas");
+            return;
+        }
+
+        if (nombresProductos.size() != preciosProductos.size() ||
+            nombresProductos.size() != cantidades.size()) {
+            System.out.println("Error: las listas de productos, precios y cantidades deben tener el mismo tamaño");
+            return;
+        }
+
+        if (tipoCliente == null) {
+            tipoCliente = "NUEVO";
+        }
+
+        double subtotal = 0;
+        for (int i = 0; i < nombresProductos.size(); i++) {
+            if (preciosProductos.get(i) < 0 || cantidades.get(i) <= 0) {
+                System.out.println("Error: precio o cantidad inválidos en el producto " + nombresProductos.get(i));
+                return;
+            }
+            subtotal += preciosProductos.get(i) * cantidades.get(i);
+        }
+
+        double descuento = calcularDescuento(subtotal, tipoCliente);
+        double impuesto = (subtotal - descuento) * 0.12;
+        double total = subtotal - descuento + impuesto;
+
+        if (conexionBD == null) {
+            System.out.println("Error: no hay conexión a la base de datos");
+            return;
+        }
+
+        String sql = "INSERT INTO pedidos (cliente, total) VALUES (?, ?)";
+
+        try (PreparedStatement stmt = conexionBD.prepareStatement(sql)) {
+            stmt.setString(1, nombreCliente);
+            stmt.setDouble(2, total);
+            stmt.executeUpdate();
+        } catch (SQLException e) {
+            System.out.println("Error al guardar el pedido: " + e.getMessage());
+        }
+
+        String nombreArchivo = "factura_" + nombreCliente.replaceAll("[^a-zA-Z0-9_-]", "_") + ".txt";
+
+        try (BufferedWriter writer = new BufferedWriter(new FileWriter(nombreArchivo))) {
+            writer.write("FACTURA");
+            writer.newLine();
+            writer.write("Cliente: " + nombreCliente);
+            writer.newLine();
+
+            for (int i = 0; i < nombresProductos.size(); i++) {
+                writer.write(nombresProductos.get(i) + " x" + cantidades.get(i)
+                        + " = $" + (preciosProductos.get(i) * cantidades.get(i)));
+                writer.newLine();
+            }
+
+            writer.write("Subtotal: $" + subtotal);
+            writer.newLine();
+            writer.write("Descuento: $" + descuento);
+            writer.newLine();
+            writer.write("Impuesto: $" + impuesto);
+            writer.newLine();
+            writer.write("TOTAL: $" + total);
+            writer.newLine();
+        } catch (IOException e) {
+            System.out.println("Error al generar la factura: " + e.getMessage());
+        }
+
+        System.out.println("Enviando correo a " + emailCliente + "...");
+        System.out.println("Asunto: Confirmación de pedido");
+        System.out.println("Cuerpo: Estimado " + nombreCliente + ", su pedido por $" + total + " ha sido procesado.");
+        System.out.println("[LOG] Pedido procesado para " + nombreCliente + " - Total: " + total);
+    }
+
+    public void cancelarPedido(String nombreCliente, String emailCliente, int idPedido) {
+        if (nombreCliente == null || nombreCliente.trim().isEmpty()) {
+            System.out.println("Error: nombre de cliente inválido");
+            return;
+        }
+
+        if (emailCliente == null || !emailCliente.contains("@")) {
+            System.out.println("Error: email inválido");
+            return;
+        }
+
+        if (idPedido <= 0) {
+            System.out.println("Error: id de pedido inválido");
+            return;
+        }
+
+        if (conexionBD == null) {
+            System.out.println("Error: no hay conexión a la base de datos");
+            return;
+        }
+
+        String sql = "DELETE FROM pedidos WHERE id = ?";
+
+        try (PreparedStatement stmt = conexionBD.prepareStatement(sql)) {
+            stmt.setInt(1, idPedido);
+            int filasAfectadas = stmt.executeUpdate();
+
+            if (filasAfectadas == 0) {
+                System.out.println("No se encontró un pedido con id " + idPedido);
+                return;
+            }
+        } catch (SQLException e) {
+            System.out.println("Error al cancelar el pedido: " + e.getMessage());
+            return;
+        }
+
+        System.out.println("Enviando correo a " + emailCliente + "...");
+        System.out.println("Asunto: Cancelación de pedido");
+        System.out.println("Cuerpo: Estimado " + nombreCliente + ", su pedido #" + idPedido + " ha sido cancelado.");
+    }
+
+    private double calcularDescuento(double subtotal, String tipoCliente) {
+        switch (tipoCliente.toUpperCase()) {
+            case "VIP":
+                return subtotal * 0.20;
+            case "FRECUENTE":
+                return subtotal * 0.10;
+            case "REGULAR":
+                return subtotal * 0.05;
+            case "NUEVO":
+            default:
+                return 0;
+        }
+    }
+}
